@@ -3,6 +3,14 @@
 // arrives. Rent still not ticked a few days after it was due sends one
 // notification (JARVIS_RENT_GRACE_DAYS, default 3; off with
 // JARVIS_RENT_ALERTS=off).
+//
+// Rent we pay (rent to landlords on rent-to-rent homes, and ground rent) has
+// its own list, ticked off the same way: a reminder the day before, a "Rent to
+// pay today" on the day, and a nudge if it's still unticked two days later
+// (JARVIS_RENT_OUT=off turns these off; JARVIS_RENT_OUT_DAYS_BEFORE, default 1).
+//
+// A notification only counts as sent once a phone has accepted it, so if no
+// device is subscribed (or every push fails) it is tried again on the next run.
 
 import type { Hono } from "hono";
 import { get, query, run } from "./db";
@@ -17,7 +25,7 @@ const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
 const gbp = (n: number) => `£${Math.round(n).toLocaleString("en-GB")}`;
 
 export interface RentItem {
-  key: string;
+  key: string;            // 'home:<id>' / 'room:<id>:<room>' for rent in, 'out:<id>' for rent we pay
   property_id: number;
   ref: string | null;
   home: string;
@@ -68,6 +76,49 @@ export async function rentChecklist(month: string): Promise<RentItem[]> {
   return out.sort((a, b) => (a.due_date ?? "9999").localeCompare(b.due_date ?? "9999") || a.home.localeCompare(b.home));
 }
 
+const OUT_LABEL: Record<string, string> = { rent_to_rent: "Rent to landlord", ground_rent: "Ground rent" };
+
+/** Rent we pay out each month: rent to landlords (rent-to-rent homes) and ground rent. */
+export async function rentToPay(month: string): Promise<RentItem[]> {
+  const [y, m] = month.split("-").map(Number);
+  const dim = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  type P = { id: number; ref: string | null; name: string; deal_type: string; rent_out: number; payment_out_day: number | null; owner: string | null };
+  const props = await query<P>(
+    "SELECT id, ref, name, deal_type, rent_out, payment_out_day, owner FROM properties WHERE deal_type IN ('rent_to_rent', 'ground_rent') AND rent_out > 0",
+  );
+  const ticks = await query<{ key: string; amount: number | null; paid_on: string | null; ticked_by: string | null }>("SELECT key, amount, paid_on, ticked_by FROM rent_ticks WHERE month = ? AND key LIKE 'out:%'", [month]);
+  const tick = new Map(ticks.map((t) => [t.key, t]));
+  return props
+    .map((p) => {
+      const key = `out:${p.id}`;
+      const t = tick.get(key);
+      const label = OUT_LABEL[p.deal_type] ?? "Rent";
+      return {
+        key, property_id: p.id, ref: p.ref, home: p.name,
+        who: p.owner?.trim() ? `${label} · ${p.owner.trim()}` : label,
+        amount: p.rent_out,
+        due_date: p.payment_out_day ? `${month}-${String(Math.min(p.payment_out_day, dim)).padStart(2, "0")}` : null,
+        paid: !!t, paid_amount: t?.amount ?? null, paid_on: t?.paid_on ?? null, ticked_by: t?.ticked_by ?? null,
+      };
+    })
+    .sort((a, b) => (a.due_date ?? "9999").localeCompare(b.due_date ?? "9999") || a.home.localeCompare(b.home));
+}
+
+const isOutKey = (key: string) => key.startsWith("out:");
+const listFor = (month: string, key: string) => (isOutKey(key) ? rentToPay(month) : rentChecklist(month));
+
+/** Push once per setting key, remembered only if at least one phone took it (so it's retried otherwise). */
+async function pushOnce(env: Env, settingKey: string, today: string, msg: Parameters<typeof pushToAll>[1], what: string) {
+  if (await get("SELECT 1 FROM settings WHERE key = ?", [settingKey])) return false;
+  const sent = await pushToAll(env, msg).catch((err) => { console.error(`${what}: ${(err as Error).message}`); return 0; });
+  if (!sent) {
+    console.error(`${what}: no phone took "${msg.title}" (no devices subscribed, or every push failed). Will try again.`);
+    return false;
+  }
+  await run("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO NOTHING", [settingKey, today]);
+  return true;
+}
+
 
 /** Tick a rent off as received (or untick it). */
 async function setRentTick(month: string, key: string, paid: boolean, by: string | null, amount?: number | null, paidOn?: string | null) {
@@ -111,17 +162,14 @@ export async function rentPaidAsksOnce(env: Env) {
   const since = await ticksSince(now.date);
   const due = (await rentChecklist(now.month)).filter((it) => !it.paid && it.due_date === now.date && it.due_date >= since);
   for (const it of due.slice(0, 20)) {
-    const k = `rent_ask:${it.key}@${it.due_date}`;
-    if (await get("SELECT 1 FROM settings WHERE key = ?", [k])) continue;
-    await run("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO NOTHING", [k, now.date]);
-    await pushToAll(env, {
+    await pushOnce(env, `rent_ask:${it.key}@${it.due_date}`, now.date, {
       title: "Has this rent come in?",
       body: `${itemLabel(it)}: ${gbp(it.amount)} due today`,
       url: askUrl(now.month, it.key),
       tag: `rent-ask-${it.key}-${it.due_date}`,
       rentMonth: now.month,
       rentKey: it.key,
-    }).catch((err) => console.error(`Rent ask: ${(err as Error).message}`));
+    }, "Rent ask");
   }
 }
 
@@ -159,29 +207,103 @@ export async function rentLateAlertsOnce(env: Env) {
     if (it.paid || !it.due_date || it.due_date < since) continue;
     const gap = daysBetween(now.date, it.due_date);
     if (gap < grace || gap > 31) continue;
-    const k = `rent_late:${it.key}@${it.due_date}`;
-    if (await get("SELECT 1 FROM settings WHERE key = ?", [k])) continue;
-    await run("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO NOTHING", [k, now.date]);
+    if (await get("SELECT 1 FROM settings WHERE key = ?", [`rent_late:${it.key}@${it.due_date}`])) continue;
     late.push(it);
   }
-  if (!late.length) return;
-  const body = late.slice(0, 5).map((e) => `${e.ref ? `Ref ${e.ref}` : e.home} ${e.who !== "Rent" ? `(${e.who}) ` : ""}${gbp(e.amount)}, due ${e.due_date!.slice(8)}/${e.due_date!.slice(5, 7)}`).join("; ") + (late.length > 5 ? ` +${late.length - 5} more` : "");
-  await pushToAll(env, { title: `Jarvis: rent not ticked off (${late.length})`, body, url: "/rent", tag: `rent-late-${now.date}`, urgent: true }).catch((err) => console.error(`Rent alert: ${(err as Error).message}`));
+  await sendGrouped(env, late, now.date, "rent_late", {
+    title: (n) => `Jarvis: rent not ticked off (${n})`, url: "/rent", tag: `rent-late-${now.date}`, urgent: true, what: "Rent alert",
+  });
+}
+
+const lineFor = (e: RentItem) => `${e.ref ? `Ref ${e.ref}` : e.home} ${e.who !== "Rent" ? `(${e.who}) ` : ""}${gbp(e.amount)}, due ${e.due_date!.slice(8)}/${e.due_date!.slice(5, 7)}`;
+
+/** One notification listing several rents; each is marked as told only once a phone took it. */
+async function sendGrouped(env: Env, items: RentItem[], today: string, prefix: string, o: { title: (n: number) => string; url: string; tag: string; urgent?: boolean; what: string }) {
+  if (!items.length) return;
+  const body = items.slice(0, 5).map(lineFor).join("; ") + (items.length > 5 ? ` +${items.length - 5} more` : "");
+  const sent = await pushToAll(env, { title: o.title(items.length), body, url: o.url, tag: o.tag, urgent: o.urgent }).catch((err) => { console.error(`${o.what}: ${(err as Error).message}`); return 0; });
+  if (!sent) {
+    console.error(`${o.what}: no phone took the notification (no devices subscribed, or every push failed). Will try again.`);
+    return;
+  }
+  for (const it of items) await run("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO NOTHING", [`${prefix}:${it.key}@${it.due_date}`, today]);
+}
+
+const nextMonth = (month: string) => { const [y, m] = month.split("-").map(Number); return new Date(Date.UTC(y, m, 1)).toISOString().slice(0, 7); };
+
+/**
+ * Rent we pay. From 9am London: before it's due, a reminder; on the day,
+ * "Rent to pay today" with Yes, paid / Not yet; two days after, a nudge if
+ * it still isn't ticked off. Runs every 15 minutes.
+ */
+export async function rentOutRemindersOnce(env: Env) {
+  if (str(env.JARVIS_RENT_OUT).toLowerCase() === "off") return;
+  const now = londonToday();
+  if (now.hour < 9 || now.hour >= 21) return;
+  // Only nudge about payments due from the day this went live, so last month's (never ticked) don't flood in.
+  let since = (await get<{ value: string }>("SELECT value FROM settings WHERE key = 'rent_out_since'"))?.value;
+  if (!since) {
+    since = now.date;
+    await run("INSERT INTO settings (key, value) VALUES ('rent_out_since', ?) ON CONFLICT(key) DO NOTHING", [since]);
+  }
+  const before = Math.max(0, Math.min(14, Number(str(env.JARVIS_RENT_OUT_DAYS_BEFORE) || "1") || 0));
+  const items = [...(await rentToPay(prevMonth(now.month))), ...(await rentToPay(now.month)), ...(await rentToPay(nextMonth(now.month)))]
+    .filter((it) => !it.paid && it.due_date);
+
+  // Coming up: one notification for everything due in the next few days.
+  if (before) {
+    const soon: RentItem[] = [];
+    for (const it of items) {
+      const gap = daysBetween(it.due_date!, now.date);
+      if (gap < 1 || gap > before) continue;
+      if (await get("SELECT 1 FROM settings WHERE key = ?", [`rent_out_soon:${it.key}@${it.due_date}`])) continue;
+      soon.push(it);
+    }
+    await sendGrouped(env, soon, now.date, "rent_out_soon", {
+      title: (n) => `Rent to pay ${before === 1 ? "tomorrow" : "soon"}${n > 1 ? ` (${n})` : ""}`, url: "/rent#to-pay", tag: `rent-out-soon-${now.date}`, what: "Rent to pay reminder",
+    });
+  }
+
+  // Due today: one notification each, with Yes, paid / Not yet.
+  for (const it of items.filter((x) => x.due_date === now.date).slice(0, 20)) {
+    await pushOnce(env, `rent_out_ask:${it.key}@${it.due_date}`, now.date, {
+      title: "Rent to pay today",
+      body: `${itemLabel(it)}: ${gbp(it.amount)}. Has it been paid?`,
+      url: askUrl(now.month, it.key),
+      tag: `rent-out-ask-${it.key}-${it.due_date}`,
+      rentMonth: now.month,
+      rentKey: it.key,
+    }, "Rent to pay ask");
+  }
+
+  // Still not ticked two days later (only for payments due since this went live).
+  const late: RentItem[] = [];
+  for (const it of items) {
+    if (it.due_date! < since) continue;
+    const gap = daysBetween(now.date, it.due_date!);
+    if (gap < 2 || gap > 31) continue;
+    if (await get("SELECT 1 FROM settings WHERE key = ?", [`rent_out_late:${it.key}@${it.due_date}`])) continue;
+    late.push(it);
+  }
+  await sendGrouped(env, late, now.date, "rent_out_late", {
+    title: (n) => `Jarvis: rent to pay not ticked off (${n})`, url: "/rent#to-pay", tag: `rent-out-late-${now.date}`, urgent: true, what: "Rent to pay alert",
+  });
 }
 
 export function registerRentChecklistRoutes(app: AnyApp) {
 
   // The page a rent notification opens: one tap to tick it off.
   const findItem = async (month: string, key: string) =>
-    /^\d{4}-\d{2}$/.test(month) && /^(home|room):/.test(key) ? (await rentChecklist(month)).find((i) => i.key === key) ?? null : null;
+    /^\d{4}-\d{2}$/.test(month) && /^(home|room|out):/.test(key) ? (await listFor(month, key)).find((i) => i.key === key) ?? null : null;
 
   app.get("/rent/ask", async (c) => {
     const month = c.req.query("month") ?? "";
     const key = c.req.query("key") ?? "";
     const it = await findItem(month, key);
     if (!it) return c.html(askPage("Rent", `<h1>Couldn't find that rent</h1><p>It may have been changed in the sheet.</p><a class="btn" href="/rent">Open the rent list</a>`), 404);
+    const q = isOutKey(key) ? "Has this rent been paid?" : "Has this rent come in?";
     if (it.paid) return c.html(askPage("Rent", `<div class="done">✓</div><h1>Already ticked off</h1><p>${esc(itemLabel(it))}</p><p>${gbp(it.paid_amount ?? it.amount)} on ${esc(it.paid_on ?? "")}${it.ticked_by ? ` by ${esc(it.ticked_by)}` : ""}.</p><a class="btn" href="/rent">Open the rent list</a>`));
-    return c.html(askPage("Has this rent come in?", `<h1>Has this rent come in?</h1><p>${esc(itemLabel(it))}</p><div class="amt">${gbp(it.amount)}</div><p>Due ${esc(it.due_date ?? "")}</p>
+    return c.html(askPage(q, `<h1>${q}</h1><p>${esc(itemLabel(it))}</p><div class="amt">${gbp(it.amount)}</div><p>Due ${esc(it.due_date ?? "")}</p>
 <form method="post" action="/rent/ask"><input type="hidden" name="month" value="${esc(month)}"><input type="hidden" name="key" value="${esc(key)}">
 <button class="yes" name="answer" value="paid">✓ Yes, paid</button><button class="no" name="answer" value="not-yet">Not yet</button></form>`));
   });
@@ -194,7 +316,7 @@ export function registerRentChecklistRoutes(app: AnyApp) {
     if (!it) return c.html(askPage("Rent", `<h1>Couldn't find that rent</h1><a class="btn" href="/rent">Open the rent list</a>`), 404);
     if (form.answer === "paid") {
       await setRentTick(month, key, true, getUser(c)?.name ?? null);
-      return c.html(askPage("Ticked off", `<div class="done">✓</div><h1>Ticked off</h1><p>${esc(itemLabel(it))}: ${gbp(it.amount)} received today.</p><a class="btn" href="/rent">Open the rent list</a>`));
+      return c.html(askPage("Ticked off", `<div class="done">✓</div><h1>Ticked off</h1><p>${esc(itemLabel(it))}: ${gbp(it.amount)} ${isOutKey(key) ? "paid" : "received"} today.</p><a class="btn" href="/rent">Open the rent list</a>`));
     }
     return c.html(askPage("Not yet", `<h1>Okay, left unticked</h1><p>${esc(itemLabel(it))}. If it still isn't ticked off in a few days, Jarvis will remind you.</p><a class="btn" href="/rent">Open the rent list</a>`));
   });
@@ -202,15 +324,16 @@ export function registerRentChecklistRoutes(app: AnyApp) {
   app.get("/api/rent-checklist", async (c) => {
     const month = c.req.query("month") ?? londonToday().month;
     if (!/^\d{4}-\d{2}$/.test(month)) return c.json({ error: "month must be YYYY-MM" }, 400);
-    return c.json({ month, today: londonToday().date, items: await rentChecklist(month) });
+    const items = c.req.query("kind") === "out" ? await rentToPay(month) : await rentChecklist(month);
+    return c.json({ month, today: londonToday().date, items });
   });
 
   app.put("/api/rent-checklist", async (c) => {
     const b = await c.req.json<{ month?: string; key?: string; paid?: boolean; amount?: number | null; paid_on?: string | null }>().catch(() => ({} as Record<string, never>));
     const { month, key } = b;
-    if (!month || !/^\d{4}-\d{2}$/.test(month) || !key || !/^(home|room):/.test(key)) return c.json({ error: "month and key are needed" }, 400);
+    if (!month || !/^\d{4}-\d{2}$/.test(month) || !key || !/^(home|room|out):/.test(key)) return c.json({ error: "month and key are needed" }, 400);
     await setRentTick(month, key, b.paid !== false, getUser(c)?.name ?? null, b.amount, b.paid_on);
-    const item = (await rentChecklist(month)).find((i) => i.key === key) ?? null;
+    const item = (await listFor(month, key)).find((i) => i.key === key) ?? null;
     return c.json({ item });
   });
 }

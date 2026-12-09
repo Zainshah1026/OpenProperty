@@ -101,6 +101,7 @@ export function RentPage() {
       }
     >
         <RentChecklist month={period} />
+        <RentChecklist month={period} kind="out" />
 
         {loading || charges.length === 0 ? null : (
           <>

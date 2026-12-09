@@ -25,8 +25,12 @@ interface RentItem {
 
 type Filter = "todo" | "all" | "paid";
 
-/** Every rent expected this month, ticked off by hand as it arrives. */
-export function RentChecklist({ month }: { month: string }) {
+/**
+ * Every rent expected this month, ticked off by hand as it arrives; or, with
+ * kind "out", every rent we pay (to landlords, ground rent), ticked off once paid.
+ */
+export function RentChecklist({ month, kind = "in" }: { month: string; kind?: "in" | "out" }) {
+  const out = kind === "out";
   const app = useApp();
   const [items, setItems] = useState<RentItem[]>([]);
   const [today, setToday] = useState(new Date().toISOString().slice(0, 10));
@@ -39,13 +43,13 @@ export function RentChecklist({ month }: { month: string }) {
   useEffect(() => {
     let live = true;
     setLoading(true);
-    api<{ items: RentItem[]; today: string }>("GET", `/api/rent-checklist?month=${month}`)
+    api<{ items: RentItem[]; today: string }>("GET", `/api/rent-checklist?month=${month}${out ? "&kind=out" : ""}`)
       .then((r) => { if (live) { setItems(r.items); setToday(r.today); } })
       .catch((err) => app.setError((err as Error).message))
       .finally(() => { if (live) setLoading(false); });
     return () => { live = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [month]);
+  }, [month, kind]);
 
   async function save(it: RentItem, body: { paid: boolean; amount?: number | null; paid_on?: string | null }) {
     setBusy(it.key);
@@ -98,19 +102,23 @@ export function RentChecklist({ month }: { month: string }) {
   const owes = (x: RentItem) => !x.paid || (x.paid_amount != null && x.paid_amount < x.amount);
   const shown = items.filter((x) => (filter === "all" ? true : filter === "paid" ? x.paid : owes(x)));
 
+  // Homes we pay rent on are only some of the portfolio: hide the section when there are none.
+  if (out && !loading && items.length === 0) return null;
+
   return (
-    <section className="space-y-4">
+    <section className="space-y-4" id={out ? "to-pay" : undefined}>
+      {out && <h2 className="pt-4 text-lg font-semibold">Rent we pay</h2>}
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <Stat label="Due this month" value={money(totals.expected)} sub={`${items.length} payments`} />
-        <Stat label="Ticked off" value={money(totals.paid)} sub={`${totals.paidN} of ${items.length}`} tone="positive" />
-        <Stat label="Still to come" value={money(totals.left)} sub={`${totals.leftN} payments`} />
-        <Stat label="Late" value={money(totals.late)} sub={totals.lateN ? `${totals.lateN} late or short` : "Nothing late"} tone={totals.lateN ? "danger" : "default"} />
+        <Stat label={out ? "To pay this month" : "Due this month"} value={money(totals.expected)} sub={`${items.length} payments`} />
+        <Stat label={out ? "Paid" : "Ticked off"} value={money(totals.paid)} sub={`${totals.paidN} of ${items.length}`} tone="positive" />
+        <Stat label={out ? "Still to pay" : "Still to come"} value={money(totals.left)} sub={`${totals.leftN} payments`} />
+        <Stat label={out ? "Overdue" : "Late"} value={money(totals.late)} sub={totals.lateN ? `${totals.lateN} ${out ? "overdue or part-paid" : "late or short"}` : out ? "Nothing overdue" : "Nothing late"} tone={totals.lateN ? "danger" : "default"} />
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-base font-semibold">Rent for {formatPeriod(month)}</h2>
+        <h2 className="text-base font-semibold">{out ? "To pay in" : "Rent for"} {formatPeriod(month)}</h2>
         <div role="radiogroup" aria-label="Show" className="inline-flex rounded-full bg-muted p-[0.1875rem] text-sm">
-          {([["todo", "Still owed"], ["paid", "Paid"], ["all", "All"]] as const).map(([v, label]) => (
+          {([["todo", out ? "To pay" : "Still owed"], ["paid", "Paid"], ["all", "All"]] as const).map(([v, label]) => (
             <button
               key={v}
               type="button"
@@ -126,7 +134,7 @@ export function RentChecklist({ month }: { month: string }) {
       </div>
 
       {loading ? (
-        <Card className="divide-y divide-border overflow-hidden" role="status" aria-label="Loading rent">
+        <Card className="divide-y divide-border overflow-hidden" role="status" aria-label={out ? "Loading rent to pay" : "Loading rent"}>
           {[0, 1, 2, 3].map((i) => (
             <div key={i} className="flex h-14 items-center gap-4 px-4" aria-hidden>
               <div className="size-6 animate-pulse rounded-md bg-muted" />
@@ -139,7 +147,7 @@ export function RentChecklist({ month }: { month: string }) {
         <div className="flex flex-col items-center gap-2 px-6 py-14 text-center">
           <CircleCheck className="size-7 text-success" aria-hidden />
           <p className="font-medium">
-            {items.length === 0 ? "No rent set up for this month" : filter === "todo" ? "All rent for this month is paid in full" : "Nothing ticked off yet"}
+            {items.length === 0 ? "No rent set up for this month" : filter === "todo" ? (out ? "All rent we owe this month is paid" : "All rent for this month is paid in full") : "Nothing ticked off yet"}
           </p>
           {items.length === 0 && (
             <p className="max-w-sm text-sm text-muted-foreground">Add each home's rent and pay day, or each room's rent in a shared house, and it will show here.</p>
@@ -208,7 +216,9 @@ export function RentChecklist({ month }: { month: string }) {
         </Card>
       )}
       <p className="text-xs text-muted-foreground">
-        Tap the box to tick off the full rent. Tap the rest of the row to put in a smaller amount if a tenant paid less. If rent is still not ticked 3 days after it was due, Jarvis sends you a notification.
+        {out
+          ? "Tap the box once you've paid. Jarvis reminds you the day before, asks on the day, and sends a notification if it still isn't ticked 2 days after it was due."
+          : "Tap the box to tick off the full rent. Tap the rest of the row to put in a smaller amount if a tenant paid less. If rent is still not ticked 3 days after it was due, Jarvis sends you a notification."}
       </p>
       <PaidDialog
         item={editing}

@@ -143,7 +143,10 @@ export interface PushMessage { title: string; body: string; url?: string; tag?: 
 
 export async function pushToAll(env: Env, msg: PushMessage) {
   const subs = await query<{ id: number; endpoint: string; p256dh: string; auth: string }>("SELECT id, endpoint, p256dh, auth FROM push_subscriptions").catch(() => []);
-  if (!subs.length) return 0;
+  if (!subs.length) {
+    console.error(`Push "${msg.title}": no devices are subscribed. Turn notifications on from the Approvals page on each phone.`);
+    return 0;
+  }
   const keys = await vapidKeys();
   const subject = str(env.VAPID_SUBJECT) || "mailto:info@chistiandco.com";
   const body = enc.encode(JSON.stringify(msg));
@@ -161,13 +164,17 @@ export async function pushToAll(env: Env, msg: PushMessage) {
         },
         body: buf(await encryptPush(body, s.p256dh, s.auth)),
       });
-      if (res.status === 404 || res.status === 410) await run("DELETE FROM push_subscriptions WHERE id = ?", [s.id]);
+      if (res.status === 404 || res.status === 410) {
+        console.error(`Push: a device's subscription has expired (${res.status}, ${new URL(s.endpoint).host}); removed it. That phone needs notifications turned on again.`);
+        await run("DELETE FROM push_subscriptions WHERE id = ?", [s.id]);
+      }
       else if (res.ok) sent++;
       else console.error(`Push failed (${res.status}): ${(await res.text().catch(() => "")).slice(0, 200)}`);
     } catch (err) {
       console.error(`Push failed: ${(err as Error).message}`);
     }
   }
+  console.log(`Push "${msg.title}": ${sent} of ${subs.length} devices`);
   return sent;
 }
 
@@ -568,7 +575,11 @@ export async function dailyMoneyOnce(app: AnyApp, env: Env) {
   moneyRunning = true;
   try {
     const msg = moneyMessage(await moneyForDay(app, env, now.date));
-    if (msg) await pushToAll(env, msg);
+    // Only count it as sent once a phone took it; otherwise try again in 10 minutes (until 9pm).
+    if (msg && !(await pushToAll(env, msg)) && now.hour < 21) {
+      console.error(`Jarvis daily money: no phone took "${msg.title}" (no devices subscribed, or every push failed). Will try again.`);
+      return;
+    }
     await saveSetting("jarvis_money_sent", now.date);
   } catch (err) {
     console.error(`Jarvis daily money: ${(err as Error).message}`);
