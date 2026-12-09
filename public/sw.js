@@ -68,10 +68,11 @@ self.addEventListener("notificationclick", (event) => {
   }
   event.waitUntil(
     self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((wins) => {
-      for (const w of wins) {
-        if ("focus" in w) { w.navigate(url || "/approvals"); return w.focus(); }
-      }
-      return self.clients.openWindow(url || "/approvals");
+      const target = url || "/approvals";
+      const w = wins.find((x) => "focus" in x);
+      if (!w) return self.clients.openWindow(target);
+      // navigate() fails for a window this worker doesn't control: open the page instead.
+      return w.focus().then((f) => (f || w).navigate(target)).catch(() => self.clients.openWindow(target));
     }),
   );
 });

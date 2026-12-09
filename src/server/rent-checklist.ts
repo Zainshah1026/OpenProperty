@@ -185,6 +185,7 @@ function askPage(title: string, inner: string) {
 .head{display:flex;align-items:center;gap:10px;font-weight:800;margin-bottom:18px}.head img{width:32px;height:32px;border-radius:9px}
 h1{font-size:24px;line-height:1.2;margin:0 0 6px;font-weight:800;letter-spacing:-.01em}p{margin:0 0 6px;color:#5e5960}.amt{font-size:32px;font-weight:800;color:#1a1a1a;margin:12px 0 4px}
 form{display:grid;gap:10px;margin-top:20px}button,a.btn{display:block;width:100%;min-height:56px;border:0;border-radius:14px;font:inherit;font-size:18px;font-weight:800;cursor:pointer;text-align:center;text-decoration:none;line-height:56px}
+.row{border-top:1px solid #f0dfd9;padding:16px 0}.row:first-of-type{border-top:0}.row h2{font-size:17px;margin:0 0 2px}.row form{grid-template-columns:1fr 1fr;margin-top:12px}.row .amt{font-size:22px;margin:4px 0}.tick{color:#1f8a4c;font-weight:800}.sec{font-size:13px;font-weight:800;text-transform:uppercase;letter-spacing:.06em;color:#8a7f86;margin:22px 0 4px}
 .yes{background:#c8226f;color:#fff}.no{background:#fbede8;color:#1a1a1a}a.btn{background:#1a1a1a;color:#fff;margin-top:20px}.done{font-size:44px;line-height:1}
 @media (prefers-color-scheme:dark){body{background:#141214;color:#f3ecee}.card{background:#1c191c;box-shadow:0 0 0 1px #352d33}p{color:#b3a9ae}.amt{color:#f3ecee}.no{background:#252025;color:#f3ecee}a.btn{background:#f3ecee;color:#1a1a1a}}
 </style></head><body><main class="card"><div class="head"><img src="/brand/favicon.svg" alt="">Jarvis</div>${inner}</main></body></html>`;
@@ -211,7 +212,7 @@ export async function rentLateAlertsOnce(env: Env) {
     late.push(it);
   }
   await sendGrouped(env, late, now.date, "rent_late", {
-    title: (n) => `Jarvis: rent not ticked off (${n})`, url: "/rent", tag: `rent-late-${now.date}`, urgent: true, what: "Rent alert",
+    title: (n) => `Jarvis: rent not ticked off (${n})`, url: "/rent/today", tag: `rent-late-${now.date}`, urgent: true, what: "Rent alert",
   });
 }
 
@@ -308,12 +309,38 @@ export function registerRentChecklistRoutes(app: AnyApp) {
 <button class="yes" name="answer" value="paid">✓ Yes, paid</button><button class="no" name="answer" value="not-yet">Not yet</button></form>`));
   });
 
+  // Every rent due today, and any still not in, each with Yes / Not yet.
+  // Rent notifications open this page.
+  app.get("/rent/today", async (c) => {
+    const now = londonToday();
+    const since = await ticksSince(now.date);
+    const all = [...(await rentChecklist(prevMonth(now.month))), ...(await rentChecklist(now.month))].filter((it) => it.due_date);
+    const today = all.filter((it) => it.due_date === now.date);
+    const late = all.filter((it) => !it.paid && it.due_date! < now.date && it.due_date! >= since && daysBetween(now.date, it.due_date!) <= 31);
+    const row = (it: RentItem) => {
+      const month = it.due_date!.slice(0, 7);
+      const head = `<h2>${esc(itemLabel(it))}</h2><div class="amt">${gbp(it.amount)}</div><p>Due ${esc(it.due_date!.slice(8))}/${esc(it.due_date!.slice(5, 7))}</p>`;
+      if (it.paid) return `<div class="row">${head}<p class="tick">✓ Paid${it.paid_on ? ` ${esc(it.paid_on.slice(8))}/${esc(it.paid_on.slice(5, 7))}` : ""}${it.ticked_by ? ` · ${esc(it.ticked_by)}` : ""}</p></div>`;
+      return `<div class="row">${head}<form method="post" action="/rent/ask"><input type="hidden" name="month" value="${esc(month)}"><input type="hidden" name="key" value="${esc(it.key)}"><input type="hidden" name="back" value="today">
+<button class="yes" name="answer" value="paid">✓ Yes</button><button class="no" name="answer" value="not-yet">Not yet</button></form></div>`;
+    };
+    const parts = [`<h1>Has the rent come in?</h1>`];
+    parts.push(`<div class="sec">Due today</div>`, today.length ? today.map(row).join("") : `<p>No rent is due today.</p>`);
+    if (late.length) parts.push(`<div class="sec">Still not in</div>`, late.map(row).join(""));
+    parts.push(`<a class="btn" href="/rent">Open the rent list</a>`);
+    return c.html(askPage("Has the rent come in?", parts.join("")));
+  });
+
   app.post("/rent/ask", async (c) => {
     const form = await c.req.parseBody().catch(() => ({} as Record<string, unknown>));
     const month = String(form.month ?? "");
     const key = String(form.key ?? "");
     const it = await findItem(month, key);
     if (!it) return c.html(askPage("Rent", `<h1>Couldn't find that rent</h1><a class="btn" href="/rent">Open the rent list</a>`), 404);
+    if (form.back === "today") {
+      if (form.answer === "paid") await setRentTick(month, key, true, getUser(c)?.name ?? null);
+      return c.redirect("/rent/today", 303);
+    }
     if (form.answer === "paid") {
       await setRentTick(month, key, true, getUser(c)?.name ?? null);
       return c.html(askPage("Ticked off", `<div class="done">✓</div><h1>Ticked off</h1><p>${esc(itemLabel(it))}: ${gbp(it.amount)} ${isOutKey(key) ? "paid" : "received"} today.</p><a class="btn" href="/rent">Open the rent list</a>`));

@@ -561,7 +561,8 @@ export function moneyMessage(m: Awaited<ReturnType<typeof moneyForDay>>): PushMe
   if (mort.length) lines.push(`Mortgages: ${list(mort)}`);
   if (other.length) lines.push(`Other payments: ${list(other)}`);
   const head = [m.rentIn.length ? `${gbp(m.totalIn)} rent in` : "", m.out.length ? `${gbp(m.totalOut)} going out` : ""].filter(Boolean).join(" · ");
-  return { title: `Today: ${head}`, body: lines.join("\n"), url: "/dashboard", tag: `money-${m.date}` };
+  // With rent due, tapping it opens the Yes / Not yet page for today's rent.
+  return { title: `Today: ${head}`, body: lines.join("\n"), url: m.rentIn.length ? "/rent/today" : "/dashboard", tag: `money-${m.date}` };
 }
 
 let moneyRunning = false;
