@@ -79,7 +79,7 @@ export function PortfolioLive({ navigate, version }: { navigate: (to: string) =>
       <div className="relative">
         {properties ? (
           <Suspense fallback={<SceneLoading />}>
-            <PortfolioScene buildings={buildings} mode={mode} onOpen={open} className="h-[340px] md:h-[440px]" />
+            <PortfolioScene buildings={buildings} mode={mode} onOpen={open} className="h-[360px] md:h-[520px]" />
           </Suspense>
         ) : (
           <SceneLoading />
@@ -114,7 +114,7 @@ export function PortfolioLive({ navigate, version }: { navigate: (to: string) =>
 
 function SceneLoading() {
   return (
-    <div className="flex h-[340px] items-center justify-center text-sm text-muted-foreground md:h-[440px]">
+    <div className="flex h-[360px] items-center justify-center text-sm text-muted-foreground md:h-[520px]">
       Building your street…
     </div>
   );
