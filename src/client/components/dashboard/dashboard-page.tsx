@@ -60,8 +60,8 @@ export function DashboardPage({ navigate }: { navigate: (to: string) => void }) 
       meta={`${new Date().toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", timeZone: "Europe/London" })}. ${s.properties} properties, ${s.occupied} let. Figures are per calendar month.`}
     >
       <SyncBanner onSynced={() => setVersion((v) => v + 1)} />
-      <FrontDoors summary={s} navigate={navigate} />
       <PortfolioLive navigate={navigate} version={version} />
+      <FrontDoors summary={s} navigate={navigate} />
       <h2 className="display pt-4 text-2xl">The full picture</h2>
       <section className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <Kpi
