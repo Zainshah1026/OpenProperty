@@ -13,6 +13,7 @@ import { CalendarCard } from "./calendar-card";
 import { RentReady } from "@/components/invoices/rent-ready";
 import { FinanceSection } from "./finance-section";
 import { FrontDoors } from "./front-doors";
+import { PortfolioLive } from "./portfolio-live";
 
 export function DashboardPage({ navigate }: { navigate: (to: string) => void }) {
   const { settings, setError, me } = useApp();
@@ -60,6 +61,7 @@ export function DashboardPage({ navigate }: { navigate: (to: string) => void }) 
     >
       <SyncBanner onSynced={() => setVersion((v) => v + 1)} />
       <FrontDoors summary={s} navigate={navigate} />
+      <PortfolioLive navigate={navigate} version={version} />
       <h2 className="display pt-4 text-2xl">The full picture</h2>
       <section className="grid grid-cols-2 gap-4 lg:grid-cols-4">
         <Kpi
