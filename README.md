@@ -14,6 +14,11 @@ Everything is in pounds, UK dates and UK terms. Every page sits behind a login.
 compliance at a glance. A cashflow chart of rent arriving and rent/mortgage
 leaving by day of the month. Totals by owning company and by deal type, and a
 list of homes that need attention (vacant, eviction in process, in arrears).
+A 3D street of the whole portfolio sits under the front doors: each home is a
+little building with its windows lit for the units that are let, and pins over
+the roof for missed rent, urgent repairs and expired certificates. Switch it
+between Live, Rent, Repairs, Compliance and Empty, drag to turn it, and click a
+building to open that home. It follows the app's light and dark theme.
 
 **Properties** — a sortable, filterable table of every home: ref, address,
 owner, deal type (owned / joint venture / rent to rent / ground rent), HMO,
