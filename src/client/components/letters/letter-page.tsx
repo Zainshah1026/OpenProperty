@@ -324,11 +324,11 @@ function NextSteps({ template, fields }: { template: string; fields: Record<stri
             "Give the gas safety record, EPC and electrical report before they move in.",
             "Upload the signed copy here and mark it Signed.",
           ]
-        : template === "company-let-agreement"
+        : template === "management-agreement"
           ? [
-              "Check the company on Companies House and that the signatory is a director.",
-              "Have it signed for the company and upload the signed copy.",
-              "Ask the company for the names of everyone who will live there.",
+              "Check the landlord's proof of ownership and that every owner signs, with a witness.",
+              "Get the landlord's certificates (gas, electrical, EPC) and three full sets of keys.",
+              "Upload the signed copy here and mark it Signed.",
             ]
           : template === "company-notice"
             ? ["Serve it at the company's registered office and at the property.", "Keep proof of service, then mark as Sent."]

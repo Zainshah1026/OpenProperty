@@ -489,104 +489,135 @@ ${signatureBlock([
   },
 
   {
-    id: "company-let-agreement",
+    id: "management-agreement",
     category: "company",
-    name: "Company let agreement",
-    blurb: "For a limited company renting a home for its staff or contractors. Not an assured tenancy, so a fixed term and break clause are allowed.",
-    for: "company",
+    name: "Property management agreement (guaranteed rent)",
+    blurb: "Chisti & Co.'s guaranteed rent agreement with a landlord: fixed monthly rent whether the home is occupied or empty, used for temporary accommodation.",
+    for: "any",
     fields: [
-      F.landlord(),
-      F.landlordAddress(),
-      { key: "company", label: "Company (tenant)", type: "text", initial: (c) => c.tenant?.company_name || tenantName(c.tenant) },
-      { key: "company_number", label: "Company number", type: "text", initial: (c) => c.tenant?.company_number ?? "" },
-      { key: "company_address", label: "Company's registered office", type: "textarea", initial: () => "" },
-      { key: "director", label: "Signing for the company (name & role)", type: "text", initial: (c) => (c.tenant?.tenant_type === "company" && c.tenant.first_name ? `${c.tenant.first_name} ${c.tenant.last_name}, Director` : "") },
-      { key: "purpose", label: "Use / who will live there", type: "textarea", initial: (c) => c.tenant?.purpose || "Residential accommodation for the company's employees and contractors" },
-      { key: "max_occupants", label: "Maximum number of occupiers", type: "number", initial: (c) => String(c.property?.bedrooms ? c.property.bedrooms * 2 : "") },
-      { key: "start", label: "Start date", type: "date", initial: (c) => c.today },
-      { key: "term", label: "Fixed term (months)", type: "number", initial: () => "12" },
-      { key: "break_after", label: "Break clause: either side can end after (months, 0 = none)", type: "number", initial: () => "6" },
-      { key: "break_notice", label: "Break / ending notice (months)", type: "number", initial: () => "2" },
+      { key: "agreement_date", label: "Date of management agreement", type: "date", initial: (c) => c.today },
+      { key: "landlord", label: "Landlord(s)", type: "text", initial: (c) => (c.property?.owner && c.property.owner !== c.letterhead.company ? c.property.owner : "") },
+      { key: "company", label: "Company", type: "text", initial: (c) => c.letterhead.company },
+      { key: "address", label: "Property address", type: "textarea", initial: (c) => letAddress(c) },
+      { key: "term", label: "Management agreement term", type: "text", initial: () => "", help: "For example: 5 years from the rent start date." },
+      { key: "rent_start", label: "Rent start date", type: "date", initial: () => "" },
       F.rent(),
-      F.rentDay(),
-      F.bank(),
-      { key: "deposit", label: "Deposit (£)", type: "money", initial: (c) => (c.rent ? String(c.rent) : "") },
-      { key: "bills", label: "Bills", type: "textarea", initial: () => "The company pays council tax, gas, electricity, water, broadband and TV licence and will register the accounts in its own name." },
-      { key: "extra", label: "Extra terms (optional)", type: "textarea", wide: true, initial: () => "" },
+      { key: "visit_charge", label: "Charge per visit for landlord visits (£, clause 10)", type: "money", initial: () => "0" },
+      { key: "gas_fee", label: "Gas safety certificate recharge (£ + VAT)", type: "money", initial: () => "0" },
+      { key: "eicr_fee", label: "Electrical safety certificate recharge (£ + VAT)", type: "money", initial: () => "0" },
+      { key: "epc_fee", label: "EPC recharge (£ + VAT)", type: "money", initial: () => "0" },
+      { key: "fra_fee", label: "Fire risk assessment recharge (£ + VAT)", type: "money", initial: () => "0" },
+      { key: "insurance_fee", label: "Building insurance admin charge (£ + VAT)", type: "money", initial: () => "0" },
+      { key: "inventory_fee", label: "Inventory charge (£ + VAT, clause 22)", type: "money", initial: () => "0" },
+      { key: "ll_phone", label: "Landlord telephone", type: "text", initial: () => "" },
+      { key: "ll_mobile", label: "Landlord mobile", type: "text", initial: () => "" },
+      { key: "ll_email", label: "Landlord email", type: "text", initial: () => "" },
+      { key: "ll_kin", label: "Next of kin (name & tel)", type: "text", initial: () => "" },
+      { key: "ll_bank", label: "Landlord bank name", type: "text", initial: () => "" },
+      { key: "ll_account", label: "Account number", type: "text", initial: () => "" },
+      { key: "ll_sort", label: "Sort code", type: "text", initial: () => "" },
     ],
-    title: (c, v) => `Company let agreement · ${v.company || "company"} · ${c.property?.name ?? ""}`,
+    title: (c, v) => `Management agreement · ${(v.landlord || "landlord").split("\n")[0]} · ${c.property?.name ?? ""}`,
     render: (c, v) => {
-      const term = parseInt(v.term || "0", 10) || 0;
-      const brk = parseInt(v.break_after || "0", 10) || 0;
-      const notice = parseInt(v.break_notice || "2", 10) || 2;
-      const end = v.start && term ? addDays(addMonths(v.start, term), -1) : "";
+      const fee = (k: string) => `${money(v[k] || "0")} + VAT`;
+      const origin = typeof window !== "undefined" ? window.location.origin : "";
       return `
-<h1 class="center">Company Let Agreement</h1>
-<p class="center muted">A contractual tenancy to a company. It is not an assured tenancy under the Housing Act 1988.</p>
+<div class="center"><img src="${origin}/brand/chisti-co-logo.png" alt="Chisti &amp; Co." width="190" style="width:190px;height:auto;margin:0 auto 10px;display:block"></div>
+<h1 class="center" style="color:#0b7cc2">Property Management Agreement</h1>
 <table class="facts">
-  <tr><th>Property</th><td>${esc(letAddress(c))}</td></tr>
-  <tr><th>Landlord</th><td>${esc(v.landlord)}</td></tr>
-  <tr><th>Landlord's address for notices</th><td>${lines(v.landlord_address)}</td></tr>
-  <tr><th>Tenant (the company)</th><td>${esc(v.company)}${v.company_number ? `, company number ${esc(v.company_number)}` : ""}${v.company_address ? `<br>${lines(v.company_address)}` : ""}</td></tr>
-  <tr><th>Permitted use</th><td>${lines(v.purpose)}${v.max_occupants ? `<br>Maximum ${esc(v.max_occupants)} occupiers` : ""}</td></tr>
-  <tr><th>Term</th><td>${term ? `${term} months from ${dateOr(v.start)}${end ? ` to ${esc(longDate(end))}` : ""}` : `From ${dateOr(v.start)}, monthly`}</td></tr>
-  ${brk ? `<tr><th>Break clause</th><td>Either party may end the agreement on or after ${esc(longDate(addMonths(v.start || c.today, brk)))} by giving at least ${notice} month${notice === 1 ? "" : "s"}' written notice</td></tr>` : ""}
-  <tr><th>Rent</th><td>${money(v.rent)} per calendar month, in advance on the ${v.rent_day ? ordinal(parseInt(v.rent_day, 10)) : blank("", 4)} of each month</td></tr>
-  <tr><th>Deposit</th><td>${money(v.deposit)}</td></tr>
+  <tr><th>Date of management agreement</th><td>${dateOr(v.agreement_date)}</td></tr>
+  <tr><th>Landlord(s)</th><td>${blank(v.landlord, 24)}</td></tr>
+  <tr><th>Company</th><td>${esc(v.company)}</td></tr>
+  <tr><th>Property address</th><td>${v.address ? lines(v.address) : blank("", 24)}</td></tr>
+  <tr><th>Management agreement term</th><td>${blank(v.term, 20)}</td></tr>
+  <tr><th>Rent start date</th><td>${dateOr(v.rent_start)}</td></tr>
+  <tr><th>Rent amount to be received every month</th><td>${money(v.rent)} per calendar month in advance</td></tr>
 </table>
-
-<h2>1. The letting</h2>
+<p>The Management Agreement is between the <strong>Landlord(s)</strong> of the one part and the <strong>Company</strong> of the other part.</p>
 <ol class="clauses">
-  <li>The landlord lets the property to the company for the term above. Because the tenant is a company, this is a contractual tenancy and not an assured or assured periodic tenancy.</li>
-  <li>The company may allow its directors, employees and contractors to live at the property as its licensees, for the permitted use and up to the maximum number of occupiers. The company must not grant any tenancy or sub-tenancy, assign this agreement, or take rent from anyone for a tenancy of the property.</li>
-  <li>The company is responsible for the conduct of everyone it allows to live at or visit the property, and for making sure they leave when this agreement ends. It will give the landlord the names of the occupiers on request.</li>
-  <li>If the term ends and neither party has ended the agreement, it continues from month to month on the same terms until ended under clause 6.</li>
+  <li>The Company agrees to Guarantee the Rent Amount per calendar month to the Landlord(s) as set out above. The rent will be fixed to the end of the Management Agreement Term. The Landlord(s) will receive the rent due whether the property is occupied or vacant.</li>
+  <li>The Company will inspect the property once a month for the duration of this Management Agreement with no fee charged to the Landlord(s).</li>
+  <li>The Company will be responsible for check-in and check out of every occupier for the duration of this Management Agreement with no fee charged to the Landlord(s).</li>
+  <li>The Company will be responsible for cleaning and maintaining the property between each occupancy change with no costs to be charged to the Landlord(s).</li>
+  <li>The Company will be fully responsible for all communication with the Occupiers throughout this Management Agreement with no fee charged to the Landlord(s).</li>
+  <li>The Company will be responsible for informing all relevant parties when there is a change of Occupancy. This will include Electric, Gas, Water &amp; Council Tax Departments. The occupiers will be responsible for all Utilities and Council Tax throughout the duration of their stay.</li>
+  <li>The Company agrees to ensure the property is well looked after by the Occupiers. Any Malicious damage arising from the occupiers will be the responsibility of the Company to repair and all costs associated with such repairs will be the responsibility of the Company to pay for.</li>
+  <li>The Company agrees to fully maintain the property free of cost to the Landlord(s) (Parts &amp; Labour) excluding the first 28 days of this contract and excluding items set out in Clause 28) which are the responsibility of the Landlord(s).</li>
+  <li>The Company agrees for the following to be maintained free of cost after 28 days from the Rent Start Date; Locks, Internal Doors, Hinges, Carpets/Vinyl/Wood Flooring, Sockets, Switches, Cookers/Ovens/Hobs, Fridge/Freezer, Washing Machine, Kitchen Taps, Kitchen Sinks, Kitchen Units, Kitchen Worktops, Smoke Alarms, Heat Alarms, Carbon Monoxide Detector, Fire Blankets, Fire Extinguishers, Interior Décor, Window Restrictors, Curtains/Nets/Blinds/Rails, Floor/Wall Tiles, Electrical Sockets, Electrical Switches, Bathroom Taps, Bathroom Sink, Bathtub/Shower Cubicle, Bath/Shower Screen, Bath Curtain/Rail, Overgrown Gardens, Light Fittings, Self-Closers for Fire Doors, Intumescent Fire Strips, Beds, Wardrobes, Dining Table, Chairs, Sofas, Coffee Table. The repair/replacement of the above will be the responsibility of The Company unless any of these are damaged due the responsibilities of the Landlord(s) as set out in Clause 28). The replacement of these items will be at the choice of the Company and a like for like replacement will not be provided.</li>
+  <li>The Company agrees to meet the Landlord(s) or its Representatives at the property for Visits. This may include visits for Valuation Purposes, Sale Purposes, Licensing Purposes, Repair Purposes and/or any other Purpose. There will be a visit charge of ${money(v.visit_charge || "0")} per visit the Company makes and the cost of this will be deducted from the Landlord(s) Next Rent Due.</li>
+  <li>The Company agrees that If the rent hereby reserved or any part thereof shall remain unpaid for thirty days after becoming payable (whether formally demanded or not) or if any of the Company agreements herein before contained shall not be performed or observed the Landlord(s) may determine the Management Agreement to be cancelled on giving the Company three months' notice to vacate.</li>
+  <li>The Company agrees that when the Management Agreement expires it will be the Company's responsibility to provide vacant possession to the Landlord(s). Any Legal costs arising from evicting the occupiers after the expiry of the Management Agreement of the property will be the responsibility of the Company to pay for and rent will be paid as normal until vacant possession is provided to the Landlord(s).</li>
+  <li>The Company agrees that on handback after the expiry of the Management Agreement all rubbish would be cleared from the property by the Company and the property will be cleaned. Any malicious damage would be the Company's responsibility to repair on handback and the property will be returned with no furniture and no appliances, decorated minus fair wear and tear.</li>
+  <li>The Company agrees to not make any Structural alterations to the Property.</li>
+  <li>The Landlord(s) agrees to provide the property to The Company together with the benefit of any rights and easements reasonably necessary for the proper enjoyment of the premises together with the fixtures for the term from the Date of Management Agreement.</li>
+  <li>The Landlord(s) agrees that the Company can sign tenancy agreements and notices for the property on behalf of the Landlord(s) as the Landlord(s) agent for the period of the Management Agreement Term. The Company's power of attorney to sign tenancies and give notices on behalf of the Landlord(s) should be irrevocable for the Duration of this Management Agreement.</li>
+  <li>The Landlord(s) agrees for the Company to occupy the premises for the purposes of Temporary Accommodation with the Occupiers being placed at the Company's discretion throughout the Management Agreement Term.</li>
+  <li>The Landlord(s) agrees not to contact the occupiers of the Property and all communication must be made via the Company to the Occupiers. The Landlord(s) agrees that the occupants may peacefully enjoy the premises during their stay without any disturbance by the Landlord(s) or its representatives.</li>
+  <li>The Landlord(s) agrees to provide the Property as per our acceptable standards in the first instance from the Date of Management Agreement. Any works requirements left undone would be carried out by the Company and charged back to the landlord from the next rent due.</li>
+  <li>The Landlord(s) agrees to provide three full set of keys on the Date of Management Agreement for all Main Doors Yale/Chub, Garden Door, Windows, Gas &amp; Electric Meters where applicable.</li>
+  <li>The Landlord(s) agrees to Supply Valid Certificates on the Date of Management Agreement and agrees to renew these as and when they are due to expire before the expiry date. Should the Landlord(s) fail to renew on or before the expiry date these will be carried out by the Company and recharged to the Landlord(s) as per below without notice:
+    <ul>
+      <li>Gas Safety Certificate: ${fee("gas_fee")}</li>
+      <li>Electrical Safety Certificate: ${fee("eicr_fee")}</li>
+      <li>Energy Performance Certificate: ${fee("epc_fee")}</li>
+      <li>Fire Risk Assessment: ${fee("fra_fee")}</li>
+      <li>Building Insurance: Administration Charge of ${fee("insurance_fee")} plus the cost of Building Insurance Premium for the property.</li>
+    </ul>
+  </li>
+  <li>The Landlord(s) agrees that should they require an inventory, they will carry out their own independent inventory prior to the commencement of this Property Management Agreement. Should they wish for the Company to do this on their behalf it will be arranged at a cost of ${fee("inventory_fee")}.</li>
+  <li>The Landlord(s) agrees to be fully responsible for the repair/replacement of all maintenance issues for the initial 28 days from the Rent Start Date after which the Landlord(s) responsibility will revert to clause number 27).</li>
+  <li>The Landlord(s) agrees to pay all existing and future taxes/assessments/mortgage payments throughout the Management Agreement Term.</li>
+  <li>The Landlord(s) agrees that this agreement is not transferable to any other party unless agreed in writing by the Company.</li>
+  <li>The Landlord(s) agrees to comply with all statutory provisions and any obligations imposed by the law regarding the use of the premises and to indemnify the Company against all actions, claims, demands and expenses against the Company in consequence of such non-compliance.</li>
+  <li>The Landlord(s) agrees to keep in good repair and condition the following throughout the Management Agreement Term within 24 hours of first being notified. If the Landlord(s) fails to carry out their responsibility below within the time frame the required works will be carried out by the Company and cost of which will be deducted from the next rent due assessed on a case by case basis.
+    <ol type="i">
+      <li>Drains and Drainage system, Gutters, Internal/External Water Pipes and any damages arisen from these.</li>
+      <li>The Heating/Hot Water System, Radiators and all connecting pipes &amp; fixtures and any damages arisen from these.</li>
+      <li>The roof and foundations and any damages arisen from these as well as the Floorboards inside the Property.</li>
+      <li>Exterior Walls, Doors, Window Frames, Hinges, &amp; Glass Panes and any damages arisen from these.</li>
+      <li>All internal electrical wiring, fuse box, Electric/Gas Meter and any damages arisen from these.</li>
+      <li>Fire alarm system/Security Alarm where applicable.</li>
+      <li>Chimneys and Chimney stacks.</li>
+      <li>Doorbells, Entry/Exit Intercom Systems.</li>
+      <li>Boundary walls and fences/gates.</li>
+      <li>Pests Infestations, Damp/Fungoid coming into the Property (first 28 days only).</li>
+    </ol>
+  </li>
+  <li>The Landlord(s) agrees to provide Proof of Ownership at the start of this management agreement and to provide Planning Application approval where applicable.</li>
+  <li>The Landlord(s) agrees to be fully responsible for any Licensing Scheme Requirements there are for the Local Authority the property is located in. Should the Landlord(s) require The Company to apply for a License on their behalf and/or the property be eligible for an exemption due to The Company using the property for Temporary Accommodation the Landlord(s) agrees to pay the Company an Administration Charge of £280 + VAT for every application.</li>
+  <li>The Landlord(s) agrees that if the property is unsuitable for occupation due to the Landlord(s) not complying with their duties as set out in Clause 28) then the rent will be put on hold until the property is suitable for occupation. The Landlord(s) agrees to pay for any alternative accommodation required during this period for the occupiers.</li>
+  <li>The Landlord(s) agrees that If the premises or any part the building be destroyed or damaged by fire or any other insured risks so as to be unfit for occupation and use, the Company shall be entitled forthwith to determine the Management Agreement nullified with immediate effect and reclaim any expenses occurred to provide suitable alternative accommodation to the Occupiers from the Landlord.</li>
+  <li>The Landlord(s) agrees that should the property be handed back before expiry of the Management Agreement then all handback requirements would be the Landlord(s)'s responsibility and The Company will not be responsible to repair or replace any items in the property or decorate. The property will be returned with no furniture and no appliances.</li>
+  <li>The Landlord(s) agrees that on handback of the Property they must collect keys from The Company's office.</li>
+  <li>The Landlord(s) agrees no alteration, variation or amendment of this Management Agreement shall be valid and binding on the Company unless such alteration is signed by a Director of the Company.</li>
+  <li>The Landlord(s) agrees they shall be liable for and shall indemnify the Company from and against all and any loss, damage, cost, expense, liability, claims and proceedings whatsoever in respect of any injury or death of any persons whatsoever and any loss or damage to any property whatsoever arising under, out of or in the course of or in connection with any neglect, error, act or omission by the Landlord(s) or any of its employees, agents or representatives.</li>
+  <li>The Landlord(s) agrees they have a right of early termination during the period of this Management agreement. If the Landlord(s) wants to terminate the agreement, 3 months written notice is required. The costs incurred for the eviction of the Occupiers would be the responsibility of The Company.</li>
+  <li>The Landlord(s) agrees that should any of the Landlord(s) agreements not be performed The Company will determine this Management Agreement nullified and can give the Landlord(s) 28 days notice to return the property at any point during the Management Agreement and 24 hours notice after the Management agreement has expired.</li>
+  <li>The Landlord(s) agree that should they wish to change their bank details at any point during the Management Agreement Term they will pay an administration charge of £50 + VAT.</li>
 </ol>
-
-<h2>2. Rent and deposit</h2>
-<ol class="clauses">
-  <li>The company will pay the rent in advance on the rent day each month${v.bank ? " to:<br>" + lines(v.bank) : " by bank transfer to the account the landlord gives in writing"}, without deduction.</li>
-  <li>The deposit is held by the landlord as security for the company's obligations and will be returned within 28 days of the end of the agreement, less any rent or other sums due and the reasonable cost of putting right any damage beyond fair wear and tear.</li>
-  <li>The rent may be reviewed on each anniversary of the start date by written agreement between the parties.</li>
-</ol>
-
-<h2>3. Bills</h2>
-<p>${lines(v.bills)}</p>
-
-<h2>4. The company agrees to</h2>
-<ol class="clauses">
-  <li>keep the property clean and in the same condition as at the start (fair wear and tear excepted), and report any repair needed, leak, damp or mould promptly;</li>
-  <li>allow the landlord access at reasonable times after at least 24 hours' notice, and at any time in an emergency;</li>
-  <li>not make alterations, not cause nuisance to neighbours, and not use the property for any illegal or business purpose other than the permitted use;</li>
-  <li>comply with any rules in the head lease or licence that the landlord tells it about;</li>
-  <li>pay for any damage caused by its occupiers or visitors.</li>
-</ol>
-
-<h2>5. The landlord agrees to</h2>
-<ol class="clauses">
-  <li>let the company have the property for the term without interruption while it keeps to this agreement;</li>
-  <li>keep the structure, exterior and installations for water, gas, electricity, sanitation, heating and hot water in repair;</li>
-  <li>carry out the annual gas safety check, keep a valid electrical installation report and EPC, and fit smoke and carbon monoxide alarms;</li>
-  <li>insure the building.</li>
-</ol>
-
-<h2>6. Ending the agreement</h2>
-<ol class="clauses">
-  <li>${brk ? `Either party may end this agreement on or after ${esc(longDate(addMonths(v.start || c.today, brk)))} by giving the other at least ${notice} month${notice === 1 ? "" : "s"}' written notice.` : "The agreement ends at the end of the term unless it continues under clause 1.4."}</li>
-  <li>Once the term has ended, either party may end the agreement by giving at least ${notice} month${notice === 1 ? "" : "s"}' written notice (a notice to quit).</li>
-  <li>If the rent is 14 days or more late, or the company breaks a term of this agreement, or the company goes into liquidation or administration, the landlord may end this agreement by court proceedings.</li>
-  <li>At the end the company will give back all keys and vacant possession, with all occupiers gone.</li>
-</ol>
-
-<h2>7. General</h2>
-<p>Notices must be in writing and may be delivered by hand or sent by post or email to the addresses above. This agreement is governed by the law of England and Wales.</p>
-${v.extra ? `<h2>8. Other terms</h2><p>${lines(v.extra)}</p>` : ""}
 
 <h2>Signatures</h2>
 ${signatureBlock([
-  { role: "Landlord / agent", name: v.landlord },
-  { role: "For and on behalf of the company", name: v.company, note: v.director || "Director" },
-])}`;
+  { role: "Signed by the Landlord(s)", name: v.landlord, note: "Full name in block letters" },
+  { role: "Landlord(s) witness", name: "", note: "Witness full name in block letters" },
+  { role: "Signed by the Company Director", name: v.company, note: "Full name in block letters" },
+  { role: "Company Director witness", name: "", note: "Witness full name in block letters" },
+])}
+
+<h2>Landlord(s) contact details</h2>
+<table class="facts">
+  <tr><th>Telephone</th><td>${blank(v.ll_phone, 20)}</td></tr>
+  <tr><th>Mobile</th><td>${blank(v.ll_mobile, 20)}</td></tr>
+  <tr><th>Email</th><td>${blank(v.ll_email, 20)}</td></tr>
+  <tr><th>Next of kin</th><td>${blank(v.ll_kin, 20)}</td></tr>
+</table>
+<h2>Bank details</h2>
+<table class="facts">
+  <tr><th>Bank name</th><td>${blank(v.ll_bank, 20)}</td></tr>
+  <tr><th>Account no.</th><td>${blank(v.ll_account, 20)}</td></tr>
+  <tr><th>Sort code</th><td>${blank(v.ll_sort, 20)}</td></tr>
+</table>
+<p class="muted center" style="margin-top:24px;border-top:1px solid #0b7cc2;padding-top:8px">${esc(c.letterhead.company)}${c.letterhead.address ? ` · ${esc(c.letterhead.address.replace(/\n/g, ", "))}` : ""}${c.letterhead.email ? ` · ${esc(c.letterhead.email)}` : ""}</p>`;
     },
   },
 
